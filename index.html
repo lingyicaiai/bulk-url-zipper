@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bulk URL Zipper</title>
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+  <style>
+    body{font-family:Inter,system-ui,Arial,sans-serif;max-width:900px;margin:40px auto;padding:0 16px;background:#0b1020;color:#e8ecff}
+    h1{margin-bottom:8px}
+    .card{background:#141b34;border:1px solid #2b3567;border-radius:14px;padding:16px;margin:14px 0}
+    textarea,input,button{width:100%;box-sizing:border-box;border-radius:10px;border:1px solid #3c4b8e;background:#0f1630;color:#fff;padding:10px}
+    button{cursor:pointer;background:#4f6bff;border:none;font-weight:600;margin-top:10px}
+    button:disabled{opacity:.5;cursor:not-allowed}
+    .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+    .log{white-space:pre-wrap;background:#0a1024;border-radius:10px;padding:10px;min-height:80px}
+    small{color:#9fb0ff}
+  </style>
+</head>
+<body>
+  <h1>Bulk URL Zipper</h1>
+  <p>Paste direct file URLs (one per line), fetch all files, and download as a single ZIP in your browser.</p>
+
+  <div class="card">
+    <label>File URLs (one per line)</label>
+    <textarea id="urls" rows="10" placeholder="https://example.com/file1.pdf\nhttps://example.com/file2.jpg"></textarea>
+    <div class="row">
+      <div>
+        <label>Zip file name</label>
+        <input id="zipName" value="download-bundle.zip" />
+      </div>
+      <div>
+        <label>Timeout per file (seconds)</label>
+        <input id="timeout" type="number" value="25" min="5" max="120" />
+      </div>
+    </div>
+    <button id="run">Fetch & Build ZIP</button>
+    <small>Note: URLs must allow browser access (CORS). Protected/login links usually fail.</small>
+  </div>
+
+  <div class="card">
+    <strong>Progress</strong>
+    <div id="log" class="log"></div>
+  </div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const log = (msg) => { $('log').textContent += msg + "\n"; };
+function fileNameFromUrl(url, idx){
+  try{
+    const u = new URL(url);
+    const p = decodeURIComponent(u.pathname.split('/').pop() || 'file-'+idx);
+    return p.includes('.') ? p : `${p || 'file-'+idx}.bin`;
+  }catch{return `file-${idx}.bin`;}
+}
+
+$('run').addEventListener('click', async () => {
+  $('run').disabled = true;
+  $('log').textContent = '';
+  const urls = $('urls').value.split('\n').map(x=>x.trim()).filter(Boolean);
+  const timeoutSec = Math.max(5, Math.min(120, Number($('timeout').value)||25));
+  let zipName = $('zipName').value.trim() || 'download-bundle.zip';
+  if(!zipName.endsWith('.zip')) zipName += '.zip';
+
+  if(urls.length === 0){ log('Please add at least one URL.'); $('run').disabled = false; return; }
+
+  const zip = new JSZip();
+  let ok = 0, fail = 0;
+
+  for(let i=0;i<urls.length;i++){
+    const url = urls[i];
+    const name = fileNameFromUrl(url, i+1);
+    log(`[${i+1}/${urls.length}] Fetching ${name}`);
+    try{
+      const controller = new AbortController();
+      const timer = setTimeout(()=>controller.abort(), timeoutSec*1000);
+      const res = await fetch(url, {signal: controller.signal});
+      clearTimeout(timer);
+      if(!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      zip.file(name, blob);
+      ok++;
+      log(`  ✅ Added: ${name}`);
+    }catch(e){
+      fail++;
+      log(`  ❌ Failed: ${name} (${e.message})`);
+    }
+  }
+
+  if(ok === 0){
+    log('No files added. Check URL validity/CORS/login restrictions.');
+    $('run').disabled = false;
+    return;
+  }
+
+  log('Building ZIP...');
+  const blob = await zip.generateAsync({type:'blob'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = zipName;
+  a.click();
+  URL.revokeObjectURL(a.href);
+  log(`Done. Success: ${ok}, Failed: ${fail}`);
+  $('run').disabled = false;
+});
+</script>
+</body>
+</html>
